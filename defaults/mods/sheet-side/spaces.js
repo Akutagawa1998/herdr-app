@@ -89,15 +89,6 @@ const colorFill = (t, color) => typeof color === "string" && /^#[0-9a-f]{6}$/i.t
 // selector, modifier or joiner can signal that we matched only part of a glyph.
 const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u;
 
-// A space speaks up only when something in it needs you.
-function glyph(status) {
-  return status === "blocked" || status === "done" ? "●" : "·";
-}
-
-function tone(t, status) {
-  return t[status] ?? t.unknown;
-}
-
 export async function coreMachines() {
   const result = await hc(["machine", "ls", "--json"]);
   return result.code === 0 ? (JSON.parse(result.stdout).machines ?? []).filter(m => !m.temporary) : null;
@@ -439,14 +430,21 @@ export class SpaceList {
       const connected = !m || machine?.state === "connected";
       const rebuilt = this.rebuilt(machine) || !!repair;
       const login = machine?.state === "needs_login" ? `hc machine login ${m}` : null;
+      const loginMenu = (_e, cx) => {
+        cx.stop_propagation();
+        openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "machine", target: { name: m } } });
+      };
       const folded = this.folded.has(m);
       const icon = svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none();
       const badge = div().absolute().right(-3).bottom(-2).size(6).rounded(3).border_1().border_color(t.chrome).bg(connected ? t.ansi2 : t.dim);
       const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
-        .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer"))
+        .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6))
+        .when(Boolean(login), el => el.accessibility_label(`${m} needs a login`)
+          .tooltip(`${m} needs a login. Click to reconnect.`).on_mouse_down("right", loginMenu))
+        .when(collapsed && !login, el => el.tooltip(m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer"))
         .cursor_pointer().hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => {
-          if (collapsed && login) { run("app.settings", { section: "machines" }); return; }
+        .on_click((e, cx) => {
+          if (login) return loginMenu(e, cx);
           folded ? this.folded.delete(m) : this.folded.add(m);
           this.save("machines.folded", [...this.folded]);
           cx.notify();
@@ -527,28 +525,17 @@ export class SpaceList {
     const on = w.active;
     const emoji = EMOJI.exec(w.name)?.[0];
     const letters = lettersOn();
+    const landing = this.pressed !== null && this.over === w.id && this.pressed !== w.id;
+    const insertion = visible => div().h(1).mx(8).flex_none().when(visible, line => line.bg(t.accent));
     return v_flex()
-      .relative()
-      .id(`space-${w.id}`)
-      .px(8)
-      .h(tree ? 28 : 30)
+      .id(`space-slot-${w.id}`)
       .flex_none()
-      .justify_center()
-      .rounded(7)
-      .when(on, (el) => el.bg(t.selected))
-      .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-      .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
-      .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
-        div().absolute().left(0).right(0).h(2).bg(t.accent)
-          .when(fromIndex < i, line => line.bottom(0))
-          .when(fromIndex > i, line => line.top(0)),
-      ))
       .on_mouse_down("left", () => {
         this.pressed = w.id;
         this.over = w.id;
       })
-      .on_mouse_move((_e, cx) => {
-        if (this.pressed === null) return;
+      .on_mouse_move((e, cx) => {
+        if (this.pressed === null || e.pressed_button !== "left") return;
         const source = sp.find(s => s.id === this.pressed);
         const over = source && (source.machine ?? null) === (w.machine ?? null) ? w.id : null;
         if (this.over !== over) {
@@ -568,8 +555,12 @@ export class SpaceList {
         cx.notify();
       })
       .on_mouse_down("right", () => this.menu(w))
+      .child(insertion(landing && fromIndex > i))
       .child(
-        h_flex()
+        h_flex().id(`space-${w.id}`).h(tree ? 26 : 28).px(8).rounded(7).flex_none()
+          .when(on, el => el.bg(t.selected))
+          .when(!on, el => el.hover(s => s.bg(t.hover)))
+          .when(this.pressed === w.id && this.over !== w.id, el => el.opacity(0.5))
           .gap(9)
           .items_center()
           .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
@@ -578,7 +569,8 @@ export class SpaceList {
             .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
-      );
+      )
+      .child(insertion(landing && fromIndex < i));
   }
 
   compact({ w }, t, fill) {
@@ -595,12 +587,12 @@ export class SpaceList {
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
       .on_mouse_down("right", () => this.menu(w))
-      .tooltip(w.name)
+      .tooltip([w.name, w.machine, w.status].filter(Boolean).join(" · "))
       // The same mark as the open list (the color dot a size up), so a folded space is still recognised.
       .child(lettersOn() ? letterMark(w.name, fill, 18, 10.5)
         : emoji ? div().text_size(14).child(emoji)
         : div().size(12).rounded(4).bg(fill).opacity(w.active ? 1 : 0.75))
-      .child(div().absolute().right(2).text_size(10).text_color(tone(t, w.status)).child(glyph(w.status))));
+      .when(w.status === "blocked" || w.status === "done", el => el.child(div().absolute().right(2).top(2).size(5).rounded_full().bg(t[w.status]))));
   }
 
   rows(t, collapsed, sp) {

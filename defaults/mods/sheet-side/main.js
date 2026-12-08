@@ -1,10 +1,12 @@
-import { View, div, image } from "gpui-kit";
-import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
+import { View, div } from "gpui-kit";
+import { h_flex, v_flex, Scrollbar, ScrollHandle } from "gpui-base";
+import { agents, checking, keys, layout, openOverlay, props, run, settings, spaces, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
+
+const SCROLL_GUTTER = 8;
 
 export default class SheetSide extends View {
   init(_props, cx) {
@@ -31,7 +33,7 @@ export default class SheetSide extends View {
     return h_flex().id("sheet-search").h(28).flex_1().min_w(0).items_center().px(9).gap(8).rounded(7)
       .bg(t.hover).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground)).cursor_pointer()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => run("app.palette"))
-      .child(image("frame/welcome/herdr.png").size(16).rounded(4).flex_none())
+      .child(icon("search", 16))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).child("Search or run"))
       .when(Boolean(hint) && width >= 210, el => el.child(div().flex_none().text_size(11).child(hint)));
   }
@@ -47,9 +49,16 @@ export default class SheetSide extends View {
       return hasLights && window()?.titlebar === "none" ? rail : rail.pt(11).items_center().child(toggle);
     }
 
-    // The window buttons take this row's left side, so the search field sits under them.
-    // pt(11): the row's middle meets the tab labels' (46 - 35/2), one line across the top.
-    if (hasLights) return h_flex().size_full().pt(11).pr(8).items_center().justify_end().child(toggle);
+    // Match the native controls' center in window points, even at a different app zoom.
+    if (hasLights) {
+      const root = layout();
+      const height = findNode(root, "sidebar-top")?.size?.px ?? 46;
+      const lights = window()?.titlebar === "none" ? root?.traffic_lights : null;
+      const room = Math.max(0, (height - 26) / 2);
+      const offset = lights ? Math.max(-room, Math.min(room, (lights[1] + 8) / settings().zoom - height / 2)) : 0;
+      return h_flex().size_full().pr(8).items_center().justify_end()
+        .child(toggle.relative().top(offset));
+    }
     return h_flex().size_full().pt(11).pl(10).pr(8).gap(3).items_center().child(this.search(t, mac, width)).child(toggle);
   }
 
@@ -118,15 +127,18 @@ export default class SheetSide extends View {
       .child(this.heading(t, narrow ? "" : "Spaces").mt(1).mx(narrow ? 0 : 8)
         .when(narrow, el => el.justify_center().px(0))
         .child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new"))))
-      .child(v_flex().id("sheet-spaces").flex_1().min_h(0).px(narrow ? 0 : 8)
-        .overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
-        .on_size_change((_size, cx) => {
-          if (this.spaces.activeAt < 0) return;
-          this.revealSpace();
-          cx.notify();
-        })
-        .on_mouse_up("left", (_e, cx) => this.cancelSpaceDrag(cx))
-        .children(spaceRows));
+      .child(h_flex().flex_1().min_h(0).pl(SCROLL_GUTTER).items_stretch()
+        .child(v_flex().id("sheet-spaces").flex_1().min_w(0).min_h(0)
+          .overflow_y_scroll().track_scroll(this.scroll)
+          .on_size_change((_size, cx) => {
+            if (this.spaces.activeAt < 0) return;
+            this.revealSpace();
+            cx.notify();
+          })
+          .on_mouse_up("left", (_e, cx) => this.cancelSpaceDrag(cx))
+          .children(spaceRows))
+        .child(div().relative().w(SCROLL_GUTTER).flex_none()
+          .child(Scrollbar.vertical("sheet-spaces").absolute().inset_0().mode("hover"))));
   }
 
   agentList(t, narrow) {
@@ -139,11 +151,13 @@ export default class SheetSide extends View {
       .when(!narrow && agents().length === 0, el => el.child(div().px(16).text_size(12).line_height("18px").text_color(t.dim)
         .tooltip("Older versions and agents inside tmux may not report it.")
         .child("Agents show up here once they report their status.")))
-      .child(v_flex().id("sheet-agents").flex_1().min_h(0).px(narrow ? 0 : 8)
-        .overflow_y_scrollbar().mode("hover").children(this.agents.rows(t, narrow)))
+      .child(h_flex().flex_1().min_h(0).pl(SCROLL_GUTTER).items_stretch()
+        .child(v_flex().id("sheet-agents").flex_1().min_w(0).min_h(0)
+          .overflow_y_scroll().children(this.agents.rows(t, narrow)))
+        .child(div().relative().w(SCROLL_GUTTER).flex_none()
+          .child(Scrollbar.vertical("sheet-agents").absolute().inset_0().mode("hover"))))
       .when(narrow, el => el.child(h_flex().h(28).flex_none().items_center().justify_center()
-        .child(div().id("sheet-agents-expand").text_color(t.dim).hover(s => s.text_color(t.foreground)).tooltip("Expand sidebar")
-          .on_click(toggleSidebar).child("»"))));
+        .child(this.button(t, "sheet-agents-expand", "sidebar", "Expand sidebar", toggleSidebar))));
   }
 
   render() {

@@ -13,20 +13,33 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
   const availability = [{ name: null as string | null, layout: "ready" }];
   const moves: { id: string; index: number }[] = [];
   const handlers: Record<string, (...args: any[]) => void> = {};
+  const controls = new Map<string, Map<string, (...args: any[]) => void>>();
+  const overlays: unknown[] = [];
   const env = { layout: null as unknown };
   // The list's scroll position: the requests the view makes are what the sidebar would scroll by.
   const ScrollHandle = { new: () => ({ calls: [] as number[], scroll_to_item(index: number) { this.calls.push(index); } }) };
   const theme = () => new Proxy({}, { get: () => "#000000" });
   const tracked: unknown[] = [];
   const labels: string[] = [];
-  const element: any = new Proxy({}, { get: (_, method) => (...args: any[]) => {
-    if (String(method).startsWith("on_")) handlers[String(method)] = args.at(-1);
-    if (method === "track_scroll") tracked.push(args[0]);
-    if (method === "when" && args[0]) args[1](element);
-    if (method === "child" && typeof args[0] === "string") labels.push(args[0]);
-    return element;
-  } });
-  const Spaces = new Function("View", "hc", "localStorage", "spaces", "panes", "run", "v_flex", "h_flex", "div", "svg", "shared", "machines", "exec", "window", "watchFolder", "ScrollHandle", "theme", "layout", "setShared", `${source}; return Spaces;`)(
+  const element = () => {
+    let id: string;
+    const node: any = new Proxy({}, { get: (_, method) => (...args: any[]) => {
+      if (method === "id") {
+        id = args[0];
+        controls.set(id, new Map());
+      }
+      if (String(method).startsWith("on_")) {
+        handlers[String(method)] = args.at(-1);
+        if (id) controls.get(id)?.set(method === "on_mouse_down" ? `${String(method)}:${args[0]}` : String(method), args.at(-1));
+      }
+      if (method === "track_scroll") tracked.push(args[0]);
+      if (method === "when" && args[0]) args[1](node);
+      if (method === "child" && typeof args[0] === "string") labels.push(args[0]);
+      return node;
+    } });
+    return node;
+  };
+  const Spaces = new Function("View", "hc", "localStorage", "spaces", "panes", "run", "v_flex", "h_flex", "div", "svg", "shared", "machines", "exec", "window", "watchFolder", "ScrollHandle", "theme", "layout", "setShared", "openOverlay", `${source}; return Spaces;`)(
     class {},
     async (args: string[]) => {
       calls.push(args);
@@ -40,16 +53,29 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
       expect(name).toBe("space.move");
       moves.push(args);
     },
-    ...Array(4).fill(() => element), () => null, () => availability, execGit, () => ({ active: true }), watch,
-    ScrollHandle, theme, () => env.layout, () => {},
+    ...Array(4).fill(element), () => null, () => availability, execGit, () => ({ active: true }), watch,
+    ScrollHandle, theme, () => env.layout, () => {}, (overlay: unknown) => overlays.push(overlay),
   );
   const view = new Spaces();
   view.reconnecting = {};
   view.folded = new Set(["cloud"]);
   view.refreshMachines = () => {};
   const cx = { timer: { every() {} }, notify() {}, spawn(fn: (cx: unknown) => Promise<unknown>) { tasks.push(fn(cx)); } };
-  return { view, calls, tasks, cx, storage, moves, handlers, snapshot, availability, env, tracked, labels };
+  return { view, calls, tasks, cx, storage, moves, handlers, snapshot, availability, env, tracked, labels, controls, overlays };
 }
+
+test.each([false, true])("login menu opens from either mouse button (collapsed: %s)", collapsed => {
+  const h = harness();
+  h.view.machines = [{ name: "cloud", state: "needs_login" }, { name: "online", state: "connected" }];
+  h.view.grouped({}, collapsed);
+  const header = h.controls.get("machine-cloud");
+  const cx = { stop_propagation() {} };
+  header?.get("on_click")?.({}, cx);
+  header?.get("on_mouse_down:right")?.({}, cx);
+  const overlay = { mod: "menu", kind: "popup", width: 200, props: { tab: "machine", target: { name: "cloud" } } };
+  expect(h.overlays).toEqual([overlay, overlay]);
+  expect(h.controls.get("machine-online")?.has("on_mouse_down:right")).toBe(false);
+});
 
 test("git grouping reads refs for normal, detached, unborn and bare worktrees", async () => {
   // Git answers with real paths, and the temp folder is behind a link on macOS (/var -> /private/var).

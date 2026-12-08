@@ -289,11 +289,16 @@ export class AgentList {
     const ordered = [...pinned, ...rest];
     setAgentOrder(ordered.map(({ agent }) => agent.address));
     // A fixed cell centered in the rail: the rail is wider where window buttons sit above it.
-    if (rail) return ordered.map(({ agent: a }, i) => h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
-      .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-      .tooltip(`${a.space_name} · ${a.tab_name}`).on_click(() => run("pane.focus", { pane: a.pane }))
-      .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
-      .child(mark(t, a.status, true))));
+    if (rail) return ordered.map(({ agent: a }) => {
+      const name = a.space_name || a.tab_name || a.program?.name || a.address;
+      return h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`)
+        .relative().w(32).max_w_full().h(26).rounded(6).flex_none().items_center().justify_center().cursor_pointer()
+        .when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+        .tooltip([...new Set([name, a.tab_name, a.status].filter(Boolean))].join(" · "))
+        .on_click(() => run("pane.focus", { pane: a.pane }))
+        .child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child([...name][0].toUpperCase()))
+        .child(div().absolute().right(0).bottom(0).child(mark(t, a.status, true))));
+    });
 
     const titles = labelsFor(ordered.map(({ agent }) => agent));
     const shown = focused()?.agent;

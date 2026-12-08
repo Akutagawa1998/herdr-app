@@ -1,5 +1,5 @@
 // Context menus (Herdr's items). Opened as a popup with
-// props { tab: "pane" | "tab" | "space" | "global", target }.
+// props { tab: "pane" | "tab" | "space" | "machine" | "global", target }.
 // ↑/↓ move, Enter runs, Esc closes. An item is [label, command, args];
 // a command "worktree" opens the worktree dialog instead.
 
@@ -68,6 +68,8 @@ function items(p, git) {
         ...(git === "linked" ? [["Remove worktree", "worktree", { space: tg.id, action: "remove" }]] : []),
         ["Close", "space.close", { id: tg.id }],
       ];
+    case "machine":
+      return [["Reconnect…", "machine.login", { name: tg.name }]];
     default:
       return [
         ["New space", "space.new", {}],
@@ -161,6 +163,10 @@ export default class Menu extends View {
     if (!it) return;
     closeOverlay(props()?.overlay);
     if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
+    else if (it[1] === "machine.login") {
+      const { name } = it[2];
+      run("space.new", { name: `Reconnect ${name}`, machine: "", argv: ["hc", "machine", "login", name] });
+    }
     else run(it[1], it[2]);
   }
 
